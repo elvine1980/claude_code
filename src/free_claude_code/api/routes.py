@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from loguru import logger
 
-from free_claude_code.application.errors import ApplicationError
+from free_claude_code.application.errors import ApplicationError, SpeechSynthesisError
 from free_claude_code.application.ports import ProviderResolver, RequestRuntimeLease
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
@@ -27,6 +27,7 @@ from .ports import ApiServices
 from .request_errors import ordinary_application_error_response
 from .request_ids import get_request_id
 from .response_streams import bind_response_lifetime
+from .speech import MiniMaxSpeechRequest
 
 router = APIRouter()
 
@@ -139,6 +140,34 @@ async def create_response(
 
 @router.api_route("/v1/responses", methods=["HEAD", "OPTIONS"])
 async def probe_responses(_auth=Depends(require_proxy_auth)):
+    return _probe_response("POST, HEAD, OPTIONS")
+
+
+@router.post("/v1/audio/speech")
+async def create_speech(
+    request_data: MiniMaxSpeechRequest,
+    services: ApiServices = Depends(get_services),
+    settings: Settings = Depends(get_settings),
+    _auth=Depends(require_proxy_auth),
+):
+    """Synthesize speech with MiniMax and return the requested audio format."""
+    if not settings.minimax_api_key.strip():
+        raise HTTPException(
+            status_code=503,
+            detail="MINIMAX_API_KEY is required for speech synthesis.",
+        )
+    try:
+        audio = await services.speech.synthesize(
+            request_data.upstream_payload(),
+            settings,
+        )
+    except SpeechSynthesisError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return Response(content=audio, media_type=request_data.media_type)
+
+
+@router.api_route("/v1/audio/speech", methods=["HEAD", "OPTIONS"])
+async def probe_speech(_auth=Depends(require_proxy_auth)):
     return _probe_response("POST, HEAD, OPTIONS")
 
 
